@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Monitoring Kualitas Air - KKN Banyuwangi</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Chart.js untuk Grafik Real-time -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- SheetJS (xlsx) untuk Export ke Excel -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Animasi pulse halus untuk indikator live */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.8; }
+            100% { transform: scale(2); opacity: 0; }
+        }
+        .pulse-ring {
+            animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col selection:bg-blue-600 selection:text-white">
+
+    <!-- Notifikasi Toast (Pengganti alert) -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Modal Pengaturan Firebase -->
+    <div id="config-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40 hidden flex items-center justify-center p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-semibold text-slate-900 flex items-center gap-2">
+                    <i data-lucide="database" class="w-5 h-5 text-blue-600"></i>
+                    Koneksi Firebase RTDB
+                </h3>
+                <button onclick="toggleConfigModal()" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg transition">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <p class="text-sm text-slate-600 mb-4">
+                Masukkan URL Firebase Realtime Database Anda (contoh: <code class="text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded font-medium">https://kknbanyuwangi2023-default-rtdb.firebaseio.com</code>).
+            </p>
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Database URL</label>
+                    <input type="url" id="firebase-url-input" 
+                        value="https://kknbanyuwangi2023-default-rtdb.firebaseio.com"
+                        placeholder="https://project-id-default-rtdb.firebaseio.com"
+                        class="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 transition">
+                </div>
+                <div class="bg-slate-50 rounded-xl p-3.5 text-xs text-slate-600 border border-slate-200">
+                    <p class="font-semibold text-slate-800 mb-1">Catatan Mode Simulasi:</p>
+                    Jika database tidak dapat diakses (karena aturan keamanan / belum di-host), dashboard akan otomatis berjalan dalam <strong>Mode Simulasi Live</strong> dengan struktur JSON Anda.
+                </div>
+                <div class="flex gap-3 pt-2">
+                    <button onclick="connectFirebase()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-2 shadow-sm">
+                        <i data-lucide="plug" class="w-4 h-4"></i> Hubungkan
+                    </button>
+                    <button onclick="startSimulationMode()" class="flex-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-medium py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-2">
+                        <i data-lucide="play" class="w-4 h-4"></i> Simulasi
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Header / Navbar -->
+    <header class="bg-white/90 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center shadow-md shadow-blue-600/15">
+                    <i data-lucide="activity" class="w-5 h-5 text-white"></i>
+                </div>
+                <div>
+                    <h1 class="font-bold text-base sm:text-lg text-slate-900 tracking-tight leading-tight">AquaMonitor IoT</h1>
+                    <p class="text-xs text-slate-500 hidden sm:block">Sistem Pemantauan Kualitas Air Real-time</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 sm:gap-3">
+                <!-- Status Koneksi -->
+                <div id="connection-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-xs font-medium">
+                    <span class="relative flex h-2 w-2">
+                        <span id="status-ping" class="pulse-ring absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                        <span id="status-dot" class="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+                    </span>
+                    <span id="status-text">Menghubungkan...</span>
+                </div>
+
+                <!-- Tombol Pengaturan DB -->
+                <button onclick="toggleConfigModal()" class="p-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-xs transition" title="Pengaturan Firebase">
+                    <i data-lucide="settings" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+
+        <!-- Banner Kondisi Terkini (Highlight Sensor Aktif) -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs relative overflow-hidden">
+            <div class="absolute top-0 left-0 w-1.5 h-full bg-blue-600"></div>
+            
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pl-2">
+                <div class="space-y-1.5">
+                    <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 border border-blue-100 text-xs font-semibold uppercase tracking-wider">
+                        <i data-lucide="radio" class="w-3.5 h-3.5 animate-pulse"></i>
+                        Kondisi Terkini Database
+                    </div>
+                    <h2 class="text-xl sm:text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2.5 pt-0.5">
+                        Sensor Aktif: <span id="terkini-sensor" class="text-blue-600">PH</span>
+                        <span class="text-xs font-medium text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
+                            Mode: <strong id="terkini-mode" class="text-slate-900">1</strong>
+                        </span>
+                    </h2>
+                    <p class="text-xs sm:text-sm text-slate-500">
+                        Grafik real-time di bawah otomatis menyesuaikan dan hanya menampilkan data dari sensor <strong class="text-slate-700"><span id="terkini-sensor-desc">PH</span></strong>.
+                    </p>
+                </div>
+
+                <div class="flex items-center gap-5 bg-slate-50 border border-slate-200/80 rounded-xl p-4">
+                    <div>
+                        <div class="text-[11px] text-slate-500 uppercase font-semibold tracking-wider">Nilai Terkini</div>
+                        <div class="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums mt-0.5">
+                            <span id="terkini-nilai">7.74</span>
+                            <span id="terkini-unit" class="text-sm font-medium text-slate-500">pH</span>
+                        </div>
+                    </div>
+                    <div class="h-10 w-px bg-slate-200"></div>
+                    <div>
+                        <div class="text-[11px] text-slate-500 uppercase font-semibold tracking-wider">Kalibrasi</div>
+                        <div id="terkini-kalibrasi" class="text-sm font-semibold text-emerald-600 mt-1 flex items-center gap-1.5">
+                            <i data-lucide="check-circle-2" class="w-4 h-4"></i> Normal (0)
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3 Kartu Data Sensor -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+            
+            <!-- Kartu 1: Sensor PH -->
+            <div id="card-PH" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs transition-all duration-300 relative overflow-hidden">
+                <div class="flex items-start justify-between mb-4">
+                    <div class="flex items-center gap-3">
+                        <div class="w-11 h-11 rounded-xl bg-purple-50 border border-purple-100 flex items-center justify-center text-purple-600">
+                            <i data-lucide="droplets" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-semibold text-slate-900">Sensor pH</h3>
+                            <p class="text-xs text-slate-500">Derajat Keasaman Air</p>
+                        </div>
+                    </div>
+                    <span id="badge-kalibrasi-PH" class="px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Kalibrasi: 0
+                    </span>
+                </div>
+                <div class="flex items-baseline justify-between mt-3 pt-3 border-t border-slate-100">
+                    <div class="text-3xl sm:text-4xl font-bold text-slate-900 tabular-nums tracking-tight">
+                        <span id="val-PH">7.74</span>
+                        <span class="text-sm font-medium text-slate-500 ml-1">pH</span>
+                    </div>
+                    <div id="active-tag-PH" class="hidden text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
+                        Aktif di Grafik
+                    </div>
+                </div>
+            </div>
+
+            <!-- Kartu 2: Sensor SUHU -->
+            <div id="card-SUHU" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs transition-all duration-300 relative overflow-hidden">
+                <div class="flex items-start justify-between mb-4">
+                    <div class="flex items-center gap-3">
+                        <div class="w-11 h-11 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-orange-600">
+                            <i data-lucide="thermometer" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-semibold text-slate-900">Sensor Suhu</h3>
+                            <p class="text-xs text-slate-500">Temperatur Lingkungan</p>
+                        </div>
+                    </div>
+                    <span id="badge-kalibrasi-SUHU" class="px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Kalibrasi: 0
+                    </span>
+                </div>
+                <div class="flex items-baseline justify-between mt-3 pt-3 border-t border-slate-100">
+                    <div class="text-3xl sm:text-4xl font-bold text-slate-900 tabular-nums tracking-tight">
+                        <span id="val-SUHU">33</span>
+                        <span class="text-sm font-medium text-slate-500 ml-1">°C</span>
+                    </div>
+                    <div id="active-tag-SUHU" class="hidden text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
+                        Aktif di Grafik
+                    </div>
+                </div>
+            </div>
+
+            <!-- Kartu 3: Sensor TDS -->
+            <div id="card-TDS" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs transition-all duration-300 relative overflow-hidden">
+                <div class="flex items-start justify-between mb-4">
+                    <div class="flex items-center gap-3">
+                        <div class="w-11 h-11 rounded-xl bg-sky-50 border border-sky-100 flex items-center justify-center text-sky-600">
+                            <i data-lucide="waves" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-semibold text-slate-900">Sensor TDS</h3>
+                            <p class="text-xs text-slate-500">Total Dissolved Solids</p>
+                        </div>
+                    </div>
+                    <span id="badge-kalibrasi-TDS" class="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                        Kalibrasi: 1
+                    </span>
+                </div>
+                <div class="flex items-baseline justify-between mt-3 pt-3 border-t border-slate-100">
+                    <div class="text-3xl sm:text-4xl font-bold text-slate-900 tabular-nums tracking-tight">
+                        <span id="val-TDS">0</span>
+                        <span class="text-sm font-medium text-slate-500 ml-1">ppm</span>
+                    </div>
+                    <div id="active-tag-TDS" class="hidden text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
+                        Aktif di Grafik
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Section Grafik & Kontrol Download Excel -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            <!-- Grafik Real-time (Hanya Menampilkan Kondisi Terkini) -->
+            <div class="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-4 border-b border-slate-100">
+                    <div>
+                        <h3 class="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                            <i data-lucide="line-chart" class="w-5 h-5 text-blue-600"></i>
+                            Grafik Real-time: <span id="chart-title-sensor" class="text-blue-600">PH</span>
+                        </h3>
+                        <p class="text-xs text-slate-500 mt-0.5">Menampilkan riwayat pergerakan data sensor yang aktif pada node <code class="text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">terkini</code></p>
+                    </div>
+                    <button onclick="clearChartData()" class="self-start sm:self-auto text-xs font-medium bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 transition flex items-center gap-1.5 shadow-2xs">
+                        <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Reset Grafik
+                    </button>
+                </div>
+                
+                <!-- Canvas Container -->
+                <div class="relative flex-1 min-h-[260px] sm:min-h-[320px] w-full">
+                    <canvas id="realtimeChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Panel Data Logger & Export Excel -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col justify-between space-y-5">
+                <div class="space-y-4">
+                    <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                        <h3 class="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                            <i data-lucide="file-spreadsheet" class="w-5 h-5 text-emerald-600"></i>
+                            Logger & Export
+                        </h3>
+                        <span id="log-count-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
+                            0 Baris
+                        </span>
+                    </div>
+                    
+                    <p class="text-xs text-slate-500 leading-relaxed">
+                        Rekam seluruh pembacaan sensor (pH, Suhu, TDS, & Kondisi Terkini) secara otomatis berdasarkan interval waktu dan unduh dalam format <strong class="text-slate-700">.xlsx</strong>.
+                    </p>
+
+                    <!-- Pengaturan Interval Perekaman -->
+                    <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-3">
+                        <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                            Interval Perekaman Data
+                        </label>
+                        <div class="grid grid-cols-2 gap-2">
+                            <select id="interval-value" onchange="updateLoggingInterval()" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800 font-medium focus:outline-none focus:border-blue-600">
+                                <option value="1" selected>Setiap 1</option>
+                                <option value="2">Setiap 2</option>
+                                <option value="5">Setiap 5</option>
+                                <option value="10">Setiap 10</option>
+                                <option value="15">Setiap 15</option>
+                                <option value="30">Setiap 30</option>
+                            </select>
+                            <select id="interval-unit" onchange="updateLoggingInterval()" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800 font-medium focus:outline-none focus:border-blue-600">
+                                <option value="1000" selected>Detik</option>
+                                <option value="60000">Menit</option>
+                            </select>
+                        </div>
+
+                        <!-- Toggle Status Perekaman -->
+                        <div class="pt-2 flex items-center justify-between border-t border-slate-200/60">
+                            <span class="text-xs font-medium text-slate-600">Status Perekaman:</span>
+                            <button id="toggle-record-btn" onclick="toggleRecording()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+                                <span>Aktif Merekam</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Preview Data Terakhir Direkam -->
+                    <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                        <div class="text-[11px] font-semibold text-slate-500 uppercase mb-1.5 flex justify-between">
+                            <span>Log Terakhir</span>
+                            <span id="last-log-time" class="text-slate-600 font-mono">--:--:--</span>
+                        </div>
+                        <div id="last-log-preview" class="text-xs text-slate-700 font-mono bg-white p-2.5 rounded-lg border border-slate-200 truncate">
+                            Menunggu data pertama...
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tombol Aksi Excel -->
+                <div class="space-y-2.5 pt-2">
+                    <button onclick="downloadExcel()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 px-4 rounded-xl shadow-sm transition flex items-center justify-center gap-2">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        Download Excel (.xlsx)
+                    </button>
+                    <button onclick="clearLogs()" class="w-full bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 font-medium py-2 px-4 rounded-xl text-xs transition flex items-center justify-center gap-1.5">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                        Hapus Riwayat Log
+                    </button>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Tabel Riwayat Data Terbaru (Maksimal 5 baris terakhir untuk monitoring cepat) -->
+        <div class="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+            <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                    <i data-lucide="table" class="w-4 h-4 text-blue-600"></i>
+                    Pratinjau Log Data (5 Rekaman Terbaru)
+                </h3>
+                <span class="text-xs text-slate-500">Seluruh rekaman otomatis tersimpan ke file Excel saat diunduh</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 text-slate-600 text-xs font-semibold uppercase tracking-wider border-b border-slate-200">
+                            <th class="py-3 px-4">Waktu</th>
+                            <th class="py-3 px-4">pH</th>
+                            <th class="py-3 px-4">Suhu (°C)</th>
+                            <th class="py-3 px-4">TDS (ppm)</th>
+                            <th class="py-3 px-4">Sensor Terkini</th>
+                            <th class="py-3 px-4">Nilai Terkini</th>
+                            <th class="py-3 px-4">Mode</th>
+                        </tr>
+                    </thead>
+                    <tbody id="preview-table-body" class="divide-y divide-slate-100 text-xs sm:text-sm text-slate-700">
+                        <tr>
+                            <td colspan="7" class="py-8 text-center text-slate-400">Belum ada data yang direkam...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-slate-200 py-4 px-4 text-center text-xs text-slate-500 mt-auto">
+        Dashboard Monitoring IoT &bull; Terintegrasi Firebase Realtime Database & Excel Export
+    </footer>
+
+    <!-- Firebase SDK & Application Logic -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+        import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-database.js";
+
+        // Inisialisasi Lucide Icons
+        lucide.createIcons();
+
+        // State Global Aplikasi
+        let db = null;
+        let unsubscribeFirebase = null;
+        let simulationTimer = null;
+        let loggingTimer = null;
+        let isRecording = true;
+        let isSimulation = false;
+
+        // Data awal sesuai struktur JSON yang dilampirkan pengguna
+        let currentData = {
+            PH: { kalibrasi: 0, nilai: 7.74 },
+            SUHU: { kalibrasi: 0, nilai: 33 },
+            TDS: { kalibrasi: 1, nilai: 0 },
+            terkini: {
+                kalibrasi: 0,
+                mode: 1,
+                nilai: 7.74,
+                sensor: "PH"
+            }
+        };
+
+        let lastActiveSensor = currentData.terkini.sensor;
+        let recordedLogs = []; // Menyimpan baris data untuk export Excel
+        const MAX_CHART_POINTS = 25; // Jumlah titik maksimal pada grafik real-time
+
+        // ==========================================
+        // 1. INISIALISASI GRAFIK (CHART.JS - LIGHT THEME)
+        // ==========================================
+        const ctx = document.getElementById('realtimeChart').getContext('2d');
+        
+        // Gradient warna lembut untuk tema putih
+        const gradientFill = ctx.createLinearGradient(0, 0, 0, 300);
+        gradientFill.addColorStop(0, 'rgba(37, 99, 235, 0.16)');
+        gradientFill.addColorStop(1, 'rgba(37, 99, 235, 0.0)');
+
+        const realtimeChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'Nilai Sensor (PH)',
+                    data: [],
+                    borderColor: '#2563eb',
+                    backgroundColor: gradientFill,
+                    borderWidth: 2.5,
+                    pointBackgroundColor: '#2563eb',
+                    pointBorderColor: '#ffffff',
+                    pointBorderWidth: 2,
+                    pointRadius: 4,
+                    pointHoverRadius: 6,
+                    fill: true,
+                    tension: 0.35
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: { duration: 300 },
+                interaction: {
+                    mode: 'index',
+                    intersect: false,
+                },
+                plugins: {
+                    legend: {
+                        display: true,
+                        labels: { color: '#334155', font: { family: 'Inter', size: 12, weight: '600' } }
+                    },
+                    tooltip: {
+                        backgroundColor: '#ffffff',
+                        titleColor: '#0f172a',
+                        bodyColor: '#2563eb',
+                        borderColor: '#e2e8f0',
+                        borderWidth: 1,
+                        padding: 10,
+                        cornerRadius: 10,
+                        titleFont: { family: 'Inter', weight: '600' },
+                        bodyFont: { family: 'Inter', weight: '600' }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { color: '#f1f5f9' },
+                        ticks: { color: '#64748b', font: { size: 11, family: 'Inter' }, maxRotation: 0 }
+                    },
+                    y: {
+                        grid: { color: '#f1f5f9' },
+                        ticks: { color: '#64748b', font: { size: 11, family: 'Inter' } }
+                    }
+                }
+            }
+        });
+
+        // Fungsi untuk mendapatkan satuan dan warna berdasarkan nama sensor
+        function getSensorMeta(sensorName) {
+            const name = (sensorName || "").toUpperCase();
+            if (name === "PH") return { unit: "pH", color: "#7c3aed", bgRgba: "rgba(124, 58, 237, 0.14)", label: "Sensor pH (pH)" };
+            if (name === "SUHU") return { unit: "°C", color: "#ea580c", bgRgba: "rgba(234, 88, 12, 0.14)", label: "Sensor Suhu (°C)" };
+            if (name === "TDS") return { unit: "ppm", color: "#0284c7", bgRgba: "rgba(2, 132, 199, 0.14)", label: "Sensor TDS (ppm)" };
+            return { unit: "", color: "#2563eb", bgRgba: "rgba(37, 99, 235, 0.14)", label: `Sensor ${name}` };
+        }
+
+        // ==========================================
+        // 2. UPDATE TAMPILAN UI & GRAFIK TERKINI
+        // ==========================================
+        function updateDashboardUI(data) {
+            if (!data) return;
+            currentData = data;
+
+            // Update 3 Kartu Sensor
+            const sensors = ['PH', 'SUHU', 'TDS'];
+            sensors.forEach(s => {
+                if (data[s]) {
+                    document.getElementById(`val-${s}`).textContent = data[s].nilai;
+                    const kalBadge = document.getElementById(`badge-kalibrasi-${s}`);
+                    const kalVal = data[s].kalibrasi;
+                    kalBadge.textContent = `Kalibrasi: ${kalVal}`;
+                    
+                    if (kalVal === 0) {
+                        kalBadge.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200";
+                    } else {
+                        kalBadge.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200";
+                    }
+                }
+            });
+
+            // Update Informasi Kondisi Terkini
+            if (data.terkini) {
+                const activeSensor = (data.terkini.sensor || "PH").toUpperCase();
+                const meta = getSensorMeta(activeSensor);
+
+                document.getElementById('terkini-sensor').textContent = activeSensor;
+                document.getElementById('terkini-sensor-desc').textContent = activeSensor;
+                document.getElementById('terkini-mode').textContent = data.terkini.mode ?? "-";
+                document.getElementById('terkini-nilai').textContent = data.terkini.nilai;
+                document.getElementById('terkini-unit').textContent = meta.unit;
+
+                const kalTerkini = document.getElementById('terkini-kalibrasi');
+                if (data.terkini.kalibrasi === 0) {
+                    kalTerkini.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4"></i> Normal (0)`;
+                    kalTerkini.className = "text-sm font-semibold text-emerald-600 mt-1 flex items-center gap-1.5";
+                } else {
+                    kalTerkini.innerHTML = `<i data-lucide="alert-triangle" class="w-4 h-4"></i> Perlu Kalibrasi (${data.terkini.kalibrasi})`;
+                    kalTerkini.className = "text-sm font-semibold text-amber-600 mt-1 flex items-center gap-1.5";
+                }
+                lucide.createIcons();
+
+                // Highlight kartu sensor yang sedang aktif di node 'terkini'
+                sensors.forEach(s => {
+                    const card = document.getElementById(`card-${s}`);
+                    const tag = document.getElementById(`active-tag-${s}`);
+                    if (s === activeSensor) {
+                        card.classList.add('border-blue-500', 'ring-2', 'ring-blue-500/15', 'shadow-md');
+                        card.classList.remove('border-slate-200', 'shadow-xs');
+                        tag.classList.remove('hidden');
+                    } else {
+                        card.classList.remove('border-blue-500', 'ring-2', 'ring-blue-500/15', 'shadow-md');
+                        card.classList.add('border-slate-200', 'shadow-xs');
+                        tag.classList.add('hidden');
+                    }
+                });
+
+                // Cek apakah sensor pada node 'terkini' berubah
+                if (lastActiveSensor !== activeSensor) {
+                    lastActiveSensor = activeSensor;
+                    // Reset grafik agar hanya menampilkan data sensor terkini yang baru
+                    realtimeChart.data.labels = [];
+                    realtimeChart.data.datasets[0].data = [];
+                    showToast(`Sensor terkini berubah ke ${activeSensor}. Grafik diperbarui.`, 'info');
+                }
+
+                // Update Judul & Warna Grafik sesuai sensor terkini
+                document.getElementById('chart-title-sensor').textContent = activeSensor;
+                realtimeChart.data.datasets[0].label = meta.label;
+                realtimeChart.data.datasets[0].borderColor = meta.color;
+                realtimeChart.data.datasets[0].pointBackgroundColor = meta.color;
+                
+                const newGrad = ctx.createLinearGradient(0, 0, 0, 300);
+                newGrad.addColorStop(0, meta.bgRgba);
+                newGrad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+                realtimeChart.data.datasets[0].backgroundColor = newGrad;
+
+                // Tambahkan titik data baru ke grafik
+                const nowTime = new Date().toLocaleTimeString('id-ID', { hour12: false });
+                realtimeChart.data.labels.push(nowTime);
+                realtimeChart.data.datasets[0].data.push(Number(data.terkini.nilai));
+
+                if (realtimeChart.data.labels.length > MAX_CHART_POINTS) {
+                    realtimeChart.data.labels.shift();
+                    realtimeChart.data.datasets[0].data.shift();
+                }
+
+                realtimeChart.update();
+            }
+        }
+
+        // ==========================================
+        // 3. KONEKSI FIREBASE REALTIME DATABASE
+        // ==========================================
+        window.connectFirebase = function() {
+            const dbUrl = document.getElementById('firebase-url-input').value.trim();
+            if (!dbUrl) {
+                showToast('Masukkan URL Firebase Realtime Database yang valid!', 'error');
+                return;
+            }
+
+            if (simulationTimer) {
+                clearInterval(simulationTimer);
+                simulationTimer = null;
+            }
+            if (unsubscribeFirebase) {
+                unsubscribeFirebase();
+                unsubscribeFirebase = null;
+            }
+
+            isSimulation = false;
+            setConnectionStatus('connecting', 'Menghubungkan...');
+            toggleConfigModal(false);
+
+            try {
+                const app = initializeApp({ databaseURL: dbUrl }, "IoTApp_" + Date.now());
+                db = getDatabase(app);
+
+                const monitoringRef = ref(db, 'monitoring');
+                
+                const fallbackTimeout = setTimeout(() => {
+                    if (document.getElementById('status-text').textContent === 'Menghubungkan...') {
+                        showToast('Gagal terhubung ke Firebase (Cek Rules/URL). Beralih ke Mode Simulasi.', 'warning');
+                        startSimulationMode();
+                    }
+                }, 6000);
+
+                unsubscribeFirebase = onValue(monitoringRef, (snapshot) => {
+                    clearTimeout(fallbackTimeout);
+                    const val = snapshot.val();
+                    if (val) {
+                        setConnectionStatus('connected', 'Firebase Live');
+                        updateDashboardUI(val);
+                    } else {
+                        setConnectionStatus('warning', 'Node Kosong');
+                        showToast('Terhubung, namun node /monitoring kosong.', 'warning');
+                    }
+                }, (error) => {
+                    clearTimeout(fallbackTimeout);
+                    console.error("Firebase Error:", error);
+                    setConnectionStatus('error', 'Error Akses DB');
+                    showToast(`Error Firebase: ${error.message}. Beralih ke simulasi.`, 'error');
+                    startSimulationMode();
+                });
+
+            } catch (err) {
+                console.error(err);
+                showToast('URL Firebase tidak valid. Menjalankan mode simulasi.', 'error');
+                startSimulationMode();
+            }
+        };
+
+        // ==========================================
+        // 4. MODE SIMULASI LIVE (SESUAI JSON USER)
+        // ==========================================
+        window.startSimulationMode = function() {
+            if (unsubscribeFirebase) {
+                unsubscribeFirebase();
+                unsubscribeFirebase = null;
+            }
+            if (simulationTimer) clearInterval(simulationTimer);
+
+            isSimulation = true;
+            toggleConfigModal(false);
+            setConnectionStatus('simulation', 'Mode Simulasi');
+            showToast('Menjalankan simulasi data real-time sesuai JSON.', 'info');
+
+            updateDashboardUI(currentData);
+
+            let simCounter = 0;
+            const sensorCycle = ["PH", "SUHU", "TDS"];
+
+            simulationTimer = setInterval(() => {
+                simCounter++;
+                
+                const newPh = Number((7.74 + (Math.random() * 0.3 - 0.15)).toFixed(2));
+                const newSuhu = Number((33 + (Math.random() * 1.4 - 0.7)).toFixed(1));
+                const newTds = Math.max(0, Math.round(120 + (Math.random() * 20 - 10)));
+
+                const activeSensor = sensorCycle[Math.floor(simCounter / 10) % sensorCycle.length];
+                let activeVal = newPh;
+                let activeKal = 0;
+
+                if (activeSensor === "SUHU") {
+                    activeVal = newSuhu;
+                    activeKal = 0;
+                } else if (activeSensor === "TDS") {
+                    activeVal = newTds;
+                    activeKal = 1;
+                }
+
+                const simulatedPayload = {
+                    PH: { kalibrasi: 0, nilai: newPh },
+                    SUHU: { kalibrasi: 0, nilai: newSuhu },
+                    TDS: { kalibrasi: 1, nilai: newTds },
+                    terkini: {
+                        kalibrasi: activeKal,
+                        mode: 1,
+                        nilai: activeVal,
+                        sensor: activeSensor
+                    }
+                };
+
+                updateDashboardUI(simulatedPayload);
+            }, 1000);
+        };
+
+        // ==========================================
+        // 5. DATA LOGGER (PER DETIK / MENIT) & EXCEL
+        // ==========================================
+        function recordDataPoint() {
+            if (!isRecording || !currentData) return;
+
+            const now = new Date();
+            const timestampStr = now.toLocaleString('id-ID', {
+                year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit',
+                hour12: false
+            });
+            const timeOnly = now.toLocaleTimeString('id-ID', { hour12: false });
+
+            const row = {
+                "No": recordedLogs.length + 1,
+                "Waktu": timestampStr,
+                "PH_Nilai": currentData.PH?.nilai ?? 0,
+                "PH_Kalibrasi": currentData.PH?.kalibrasi ?? 0,
+                "SUHU_Nilai": currentData.SUHU?.nilai ?? 0,
+                "SUHU_Kalibrasi": currentData.SUHU?.kalibrasi ?? 0,
+                "TDS_Nilai": currentData.TDS?.nilai ?? 0,
+                "TDS_Kalibrasi": currentData.TDS?.kalibrasi ?? 0,
+                "Terkini_Sensor": currentData.terkini?.sensor ?? "-",
+                "Terkini_Nilai": currentData.terkini?.nilai ?? 0,
+                "Terkini_Mode": currentData.terkini?.mode ?? 0,
+                "Terkini_Kalibrasi": currentData.terkini?.kalibrasi ?? 0
+            };
+
+            recordedLogs.push(row);
+
+            document.getElementById('log-count-badge').textContent = `${recordedLogs.length} Baris`;
+            document.getElementById('last-log-time').textContent = timeOnly;
+            document.getElementById('last-log-preview').textContent = 
+                `[${timeOnly}] PH:${row.PH_Nilai} | Suhu:${row.SUHU_Nilai}°C | TDS:${row.TDS_Nilai} | Aktif:${row.Terkini_Sensor}(${row.Terkini_Nilai})`;
+
+            renderPreviewTable();
+        }
+
+        function renderPreviewTable() {
+            const tbody = document.getElementById('preview-table-body');
+            const recentLogs = recordedLogs.slice(-5).reverse();
+
+            if (recentLogs.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">Belum ada data yang direkam...</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = recentLogs.map(r => `
+                <tr class="hover:bg-slate-50/80 transition">
+                    <td class="py-3 px-4 font-mono text-xs text-slate-500">${r.Waktu}</td>
+                    <td class="py-3 px-4 font-semibold text-purple-600">${r.PH_Nilai}</td>
+                    <td class="py-3 px-4 font-semibold text-orange-600">${r.SUHU_Nilai}</td>
+                    <td class="py-3 px-4 font-semibold text-sky-600">${r.TDS_Nilai}</td>
+                    <td class="py-3 px-4">
+                        <span class="px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-xs font-semibold border border-blue-200">
+                            ${r.Terkini_Sensor}
+                        </span>
+                    </td>
+                    <td class="py-3 px-4 font-bold text-slate-900">${r.Terkini_Nilai}</td>
+                    <td class="py-3 px-4 text-slate-500">${r.Terkini_Mode}</td>
+                </tr>
+            `).join('');
+        }
+
+        window.updateLoggingInterval = function() {
+            if (loggingTimer) clearInterval(loggingTimer);
+
+            const val = parseInt(document.getElementById('interval-value').value, 10);
+            const unitMs = parseInt(document.getElementById('interval-unit').value, 10);
+            const totalMs = val * unitMs;
+
+            const unitLabel = unitMs === 1000 ? 'detik' : 'menit';
+            showToast(`Interval perekaman diatur ke setiap ${val} ${unitLabel}.`, 'info');
+
+            loggingTimer = setInterval(recordDataPoint, totalMs);
+        };
+
+        window.toggleRecording = function() {
+            isRecording = !isRecording;
+            const btn = document.getElementById('toggle-record-btn');
+            if (isRecording) {
+                btn.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition flex items-center gap-1.5";
+                btn.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span><span>Aktif Merekam</span>`;
+                showToast('Perekaman data dilanjutkan.', 'success');
+            } else {
+                btn.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition flex items-center gap-1.5";
+                btn.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500"></span><span>Dijeda</span>`;
+                showToast('Perekaman data dijeda sementara.', 'warning');
+            }
+        };
+
+        window.downloadExcel = function() {
+            if (recordedLogs.length === 0) {
+                recordDataPoint();
+            }
+
+            try {
+                const worksheet = XLSX.utils.json_to_sheet(recordedLogs);
+                
+                worksheet['!cols'] = [
+                    { wch: 6 },  { wch: 22 }, { wch: 12 }, { wch: 14 },
+                    { wch: 12 }, { wch: 15 }, { wch: 12 }, { wch: 14 },
+                    { wch: 16 }, { wch: 15 }, { wch: 14 }, { wch: 18 }
+                ];
+
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, "Data_Monitoring_IoT");
+
+                const dateStr = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+                const fileName = `Monitoring_Sensor_IoT_${dateStr}.xlsx`;
+
+                XLSX.writeFile(workbook, fileName);
+                showToast(`Berhasil mengunduh ${recordedLogs.length} baris data ke Excel!`, 'success');
+            } catch (err) {
+                console.error("Excel Export Error:", err);
+                showToast('Gagal mengekspor file Excel.', 'error');
+            }
+        };
+
+        window.clearLogs = function() {
+            recordedLogs = [];
+            document.getElementById('log-count-badge').textContent = `0 Baris`;
+            document.getElementById('last-log-time').textContent = `--:--:--`;
+            document.getElementById('last-log-preview').textContent = `Log dibersihkan. Menunggu data baru...`;
+            renderPreviewTable();
+            showToast('Riwayat log berhasil dikosongkan.', 'info');
+        };
+
+        window.clearChartData = function() {
+            realtimeChart.data.labels = [];
+            realtimeChart.data.datasets[0].data = [];
+            realtimeChart.update();
+            showToast('Tampilan grafik di-reset.', 'info');
+        };
+
+        // ==========================================
+        // 6. HELPER UI (MODAL, TOAST, BADGE STATUS - LIGHT THEME)
+        // ==========================================
+        window.toggleConfigModal = function(forceState) {
+            const modal = document.getElementById('config-modal');
+            if (typeof forceState === 'boolean') {
+                modal.classList.toggle('hidden', !forceState);
+            } else {
+                modal.classList.toggle('hidden');
+            }
+        };
+
+        function setConnectionStatus(type, text) {
+            const badge = document.getElementById('connection-badge');
+            const ping = document.getElementById('status-ping');
+            const dot = document.getElementById('status-dot');
+            const label = document.getElementById('status-text');
+
+            label.textContent = text;
+
+            if (type === 'connected') {
+                badge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium";
+                ping.className = "pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75";
+                dot.className = "relative inline-flex rounded-full h-2 w-2 bg-emerald-500";
+            } else if (type === 'simulation') {
+                badge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium";
+                ping.className = "pulse-ring absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75";
+                dot.className = "relative inline-flex rounded-full h-2 w-2 bg-blue-600";
+            } else if (type === 'error') {
+                badge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium";
+                ping.className = "hidden";
+                dot.className = "relative inline-flex rounded-full h-2 w-2 bg-rose-500";
+            } else {
+                badge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-xs font-medium";
+                ping.className = "pulse-ring absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75";
+                dot.className = "relative inline-flex rounded-full h-2 w-2 bg-amber-500";
+            }
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            
+            let colors = "bg-white border-slate-200 text-slate-800";
+            let iconColor = "text-blue-600";
+            let icon = "info";
+            if (type === 'success') { colors = "bg-white border-emerald-200 text-slate-800"; iconColor = "text-emerald-600"; icon = "check-circle"; }
+            if (type === 'warning') { colors = "bg-white border-amber-200 text-slate-800"; iconColor = "text-amber-600"; icon = "alert-circle"; }
+            if (type === 'error') { colors = "bg-white border-rose-200 text-slate-800"; iconColor = "text-rose-600"; icon = "x-circle"; }
+
+            toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium transition-all duration-300 transform translate-y-2 opacity-0 ${colors}`;
+            toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 shrink-0 ${iconColor}"></i><span>${message}</span>`;
+
+            container.appendChild(toast);
+            lucide.createIcons();
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        // ==========================================
+        // 7. BOOTSTRAP SAAT HALAMAN DIMUAT
+        // ==========================================
+        window.addEventListener('DOMContentLoaded', () => {
+            updateDashboardUI(currentData);
+            updateLoggingInterval();
+            recordDataPoint();
+            connectFirebase();
+        });
+    </script>
+</body>
+</html>
